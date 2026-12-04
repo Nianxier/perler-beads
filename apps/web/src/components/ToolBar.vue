@@ -1,14 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { DEFAULT_PALETTE_ID, getPalette } from '@perler/core';
+import { getPalette } from '@perler/core';
 import {
   bump,
   createDocument,
   editor,
   loadDocument,
-  ownedColorsCodes,
-  parseOwnedIndices,
-  setOwnedColorsCodes,
   show3d,
   showCodes,
   showGrid,
@@ -38,11 +35,11 @@ import {
   exportConstructionPng,
   exportJson,
   exportPdf,
-  imageFileToPatternWithAdvice,
   openJsonFile,
 } from '../core/fileIO';
 import { saveWork } from '../core/works';
 import { followActive, toggleFollow } from '../core/follow';
+import { openImageImport } from '../core/imageImport';
 
 const palette = computed(() => getPalette(editor.pattern.paletteId));
 
@@ -52,11 +49,6 @@ const resizeWidth = ref(editor.pattern.width);
 const resizeHeight = ref(editor.pattern.height);
 const resizeAnchor = ref<'topleft' | 'center' | 'bottomright'>('center');
 const resizeMode = ref<'canvas' | 'scale'>('scale');
-const importSize = ref<'auto' | 'custom'>('auto');
-const importWidth = ref(64);
-const importFit = ref<'contain' | 'stretch'>('contain');
-const importDither = ref(false);
-const importMaxColors = ref(64);
 const boardSize = ref(29);
 const imageInput = ref<HTMLInputElement | null>(null);
 const jsonInput = ref<HTMLInputElement | null>(null);
@@ -165,34 +157,12 @@ function doTransform(op: 'flipH' | 'flipV' | 'rotateCW' | 'rotateCCW'): void {
   viewApi.value?.fit();
 }
 
-async function onImagePicked(e: Event): Promise<void> {
+function onImagePicked(e: Event): void {
   const input = e.target as HTMLInputElement;
   const file = input.files?.[0];
   input.value = '';
   if (!file) return;
-  const owned = parseOwnedIndices(DEFAULT_PALETTE_ID, ownedColorsCodes.value);
-  const { pattern: pat, missing } = await imageFileToPatternWithAdvice(
-    file,
-    {
-      sizeMode: importSize.value,
-      width: importWidth.value,
-      fit: importFit.value,
-      dither: importDither.value,
-      maxColors: importMaxColors.value || undefined,
-    },
-    owned.length > 0 ? owned : undefined,
-  );
-  loadDocument(pat);
-  viewApi.value?.fit();
-  if (importSize.value === 'auto' && (pat.width === 200 || pat.height === 200)) {
-    showToast('图片较大，已按长边 200 格自适应（可用「调整大小」再改）');
-  } else if (missing.length > 0) {
-    showToast(`仅用你有的 ${owned.length} 色出图；另缺 ${missing.length} 色已就近替代`);
-  }
-}
-
-function onOwnedInput(e: Event): void {
-  setOwnedColorsCodes((e.target as HTMLInputElement).value);
+  openImageImport(file);
 }
 
 async function onJsonPicked(e: Event): Promise<void> {
@@ -276,34 +246,6 @@ async function onJsonPicked(e: Event): Promise<void> {
     </div>
 
     <div class="group">
-      <span class="lbl">图片转图纸</span>
-      <select v-model="importSize" class="sel" title="按图片自适应：画布=图片像素尺寸；指定格数：图片缩放进画布">
-        <option value="auto">按图片自适应</option>
-        <option value="custom">指定格数</option>
-      </select>
-      <template v-if="importSize === 'custom'">
-        <span class="lbl">宽</span>
-        <input v-model.number="importWidth" class="num" type="number" min="1" max="500" />
-        <select v-model="importFit" class="sel">
-          <option value="contain">等比留边</option>
-          <option value="stretch">拉伸铺满</option>
-        </select>
-      </template>
-      <label class="chk" title="Floyd-Steinberg 抖动，细节更丰富"><input v-model="importDither" type="checkbox" /> 抖动</label>
-      <select v-model.number="importMaxColors" class="sel" title="精细度：越粗颜色越少（合并类似色）">
-        <option :value="0">精细度·不限</option>
-        <option :value="64">精细·64色</option>
-        <option :value="32">中·32色</option>
-        <option :value="16">粗·16色</option>
-      </select>
-      <input
-        class="owned-input"
-        type="text"
-        placeholder="我有的色号（留空=全色卡）"
-        title="填入你手头有的色号（逗号分隔），出图只用这些色并提示缺哪些"
-        :value="ownedColorsCodes"
-        @input="onOwnedInput"
-      />
       <button class="btn" @click="imageInput?.click()">导入图片…</button>
       <input ref="imageInput" type="file" accept="image/*" hidden @change="onImagePicked" />
     </div>
@@ -401,15 +343,5 @@ async function onJsonPicked(e: Event): Promise<void> {
 .lbl {
   color: var(--muted);
   font-size: 12px;
-}
-.owned-input {
-  height: 32px;
-  width: 168px;
-  padding: 0 8px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-ctl);
-  background: var(--panel);
-  color: var(--text);
-  font-size: 13px;
 }
 </style>

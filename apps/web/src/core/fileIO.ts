@@ -3,6 +3,7 @@ import {
   getPalette,
   parsePattern,
   pixelsToPattern,
+  removeBackground,
   serializePattern,
   splitByBoards,
   suggestMissingColors,
@@ -39,6 +40,12 @@ export interface ImportImageOptions {
   allowedIndices?: number[];
   /** auto 模式长边格数上限（默认 200） */
   autoMax?: number;
+  /** 导入前先去背景（边缘洪水填充置透明） */
+  removeBackground?: boolean;
+  /** 去背景容差 0-255（RGB 欧氏距离，默认 48） */
+  backgroundTolerance?: number;
+  /** 去背景显式背景色 [r,g,b]；不填=四角平均色 */
+  background?: [number, number, number];
 }
 
 /** 纯函数：按尺寸模式计算目标格数（可单测） */
@@ -106,12 +113,28 @@ function buildQuantizeOptions(
   };
 }
 
+/** 若开启去背景，原地把连通背景置透明 */
+function applyBackgroundRemoval(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  options: ImportImageOptions,
+): void {
+  if (options.removeBackground) {
+    removeBackground(data, width, height, {
+      tolerance: options.backgroundTolerance,
+      background: options.background,
+    });
+  }
+}
+
 /** 图片文件 → 图纸（浏览器内解码，不上传） */
 export async function imageFileToPattern(
   file: File,
   options: ImportImageOptions,
 ): Promise<Pattern> {
   const { data, width, height } = await fileToRgba(file);
+  applyBackgroundRemoval(data, width, height, options);
   return pixelsToPattern(data, width, height, buildQuantizeOptions(width, height, file.name, options));
 }
 
@@ -124,6 +147,7 @@ export async function imageFileToPatternWithAdvice(
   ownedIndices?: number[],
 ): Promise<{ pattern: Pattern; missing: MissingColorAdvice[] }> {
   const { data, width, height } = await fileToRgba(file);
+  applyBackgroundRemoval(data, width, height, options);
   const base = buildQuantizeOptions(width, height, file.name, options);
   if (ownedIndices && ownedIndices.length > 0) {
     const full = pixelsToPattern(data, width, height, { ...base, allowedIndices: undefined });

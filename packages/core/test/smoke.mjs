@@ -13,6 +13,7 @@ import {
   nearestColorIndexInSet,
   parsePattern,
   pixelsToPattern,
+  removeBackground,
   resizePattern,
   convertPatternPalette,
   transformPattern,
@@ -348,6 +349,66 @@ assert.equal(advice[0].count, 1);
 assert.ok(owned.includes(advice[0].substituteIndex), '替代色应在拥有的集合内');
 assert.equal(suggestMissingColors(two, [redIdx, blueIdx]).length, 0, '全拥有则无缺色');
 assert.throws(() => suggestMissingColors(two, []), /不能为空/);
+
+// 22. 去背景（边缘洪水填充）
+// 22a. 白底红心：中心红保留、角落白底置透明
+const bgImg = new Uint8Array(3 * 3 * 4);
+for (let i = 0; i < 9; i++) {
+  bgImg[i * 4] = 255;
+  bgImg[i * 4 + 1] = 255;
+  bgImg[i * 4 + 2] = 255;
+  bgImg[i * 4 + 3] = 255;
+}
+const centerO = 4 * 4; // (1,1)
+bgImg[centerO] = 255;
+bgImg[centerO + 1] = 0;
+bgImg[centerO + 2] = 0;
+removeBackground(bgImg, 3, 3, { tolerance: 30 });
+assert.equal(bgImg[centerO + 3], 255, '中心红应保留');
+assert.equal(bgImg[3], 0, '角落白底应被置透明');
+
+// 22b. 被包围的同色区（同色内洞）保留：5×5 白底 + 黑环 + 白心
+const ring = new Uint8Array(5 * 5 * 4);
+for (let i = 0; i < 25; i++) {
+  ring[i * 4] = 255;
+  ring[i * 4 + 1] = 255;
+  ring[i * 4 + 2] = 255;
+  ring[i * 4 + 3] = 255;
+}
+for (let y = 0; y < 5; y++) {
+  for (let x = 0; x < 5; x++) {
+    if (Math.max(Math.abs(x - 2), Math.abs(y - 2)) === 1) {
+      const o = (y * 5 + x) * 4;
+      ring[o] = 0;
+      ring[o + 1] = 0;
+      ring[o + 2] = 0;
+    }
+  }
+}
+removeBackground(ring, 5, 5, { tolerance: 30 });
+assert.equal(ring[(2 * 5 + 2) * 4 + 3], 255, '被黑环包围的白心应保留（内洞）');
+assert.equal(ring[3], 0, '边缘白底应被置透明');
+assert.equal(ring[(1 * 5 + 2) * 4 + 3], 255, '黑环像素应保留');
+
+// 22c. 显式背景色 + 容差边界：(250,250,250) 对 [255,255,255] 距离≈8.66
+const ex = new Uint8Array(2 * 2 * 4);
+for (let i = 0; i < 4; i++) {
+  ex[i * 4] = 250;
+  ex[i * 4 + 1] = 250;
+  ex[i * 4 + 2] = 250;
+  ex[i * 4 + 3] = 255;
+}
+const exWhite = 3 * 4; // (1,1) 纯白
+ex[exWhite] = 255;
+ex[exWhite + 1] = 255;
+ex[exWhite + 2] = 255;
+const exTight = ex.slice();
+removeBackground(exTight, 2, 2, { background: [255, 255, 255], tolerance: 0 });
+assert.equal(exTight[exWhite + 3], 0, '容差 0 时纯白应被去');
+assert.equal(exTight[3], 255, '容差 0 时 (250,250,250) 应保留');
+const exLoose = ex.slice();
+removeBackground(exLoose, 2, 2, { background: [255, 255, 255], tolerance: 10 });
+assert.equal(exLoose[3], 0, '容差 10 时 (250,250,250) 应被去');
 
 console.log('SMOKE PASS');
 console.log(`  色系数=${palettes.length} MARD=${mard.colors.length} 色`);

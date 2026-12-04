@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted } from 'vue';
 import EditorCanvas from './components/EditorCanvas.vue';
 import FollowPanel from './components/FollowPanel.vue';
+import ImageImportDialog from './components/ImageImportDialog.vue';
 import InsertDialog from './components/InsertDialog.vue';
 import PalettePanel from './components/PalettePanel.vue';
 import ReplaceColorDialog from './components/ReplaceColorDialog.vue';
@@ -30,6 +31,7 @@ import {
 } from './core/session';
 import { restoreSession, startAutoSave } from './core/autoSave';
 import { followActive } from './core/follow';
+import { showImageImport } from './core/imageImport';
 
 // 启动：恢复上次会话，否则开一个空白文档（底部至少一个标签）
 if (!restoreSession() && tabs.value.length === 0) createDocument(32, 32);
@@ -66,6 +68,7 @@ onBeforeUnmount(() => {
       <aside class="side"><FollowPanel v-if="followActive" /><StatsPanel v-else /></aside>
     </main>
     <StartWizard v-if="showStartWizard" />
+    <ImageImportDialog v-if="showImageImport" />
     <WorksPanel v-if="showWorks" />
     <ReplaceColorDialog v-if="showReplace" />
     <ShareDialog v-if="showShare" />

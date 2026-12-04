@@ -17,6 +17,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 __exportStar(require("./types.js"), exports);
 __exportStar(require("./color.js"), exports);
 __exportStar(require("./palette.js"), exports);
+__exportStar(require("./background.js"), exports);
 __exportStar(require("./quantize.js"), exports);
 __exportStar(require("./pattern.js"), exports);
 __exportStar(require("./shapes.js"), exports);
