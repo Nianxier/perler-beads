@@ -49,6 +49,29 @@ export function nearestColorIndex(palette: Palette, r: number, g: number, b: num
   return best;
 }
 
+/** 在指定候选色下标集合内找最近色（OKLab 色差最小）；candidates 需为色卡内合法下标 */
+export function nearestColorIndexInSet(
+  palette: Palette,
+  r: number,
+  g: number,
+  b: number,
+  candidates: number[],
+): number {
+  if (candidates.length === 0) throw new Error('候选色集不能为空');
+  const target = rgbToOklab(r, g, b);
+  const table = paletteOklab(palette);
+  let best = candidates[0];
+  let bestD = Infinity;
+  for (const idx of candidates) {
+    const d = deltaEOK(target, table[idx]);
+    if (d < bestD) {
+      bestD = d;
+      best = idx;
+    }
+  }
+  return best;
+}
+
 /** 最近色匹配并返回色差值（用于提示配色质量） */
 export function nearestColorWithDelta(
   palette: Palette,

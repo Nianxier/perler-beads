@@ -28,6 +28,10 @@ jobs:
           cache: pnpm
       - run: pnpm install
       - run: pnpm --filter @perler/core build
+      - run: pnpm --filter @perler/core test
+      - run: pnpm --filter @perler/miniprogram build
+      - run: pnpm --filter @perler/miniprogram test
+      - run: pnpm --filter @perler/web test
       - run: pnpm --filter @perler/web build
       - uses: actions/upload-pages-artifact@v3
         with:

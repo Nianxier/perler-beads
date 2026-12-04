@@ -87,7 +87,9 @@ function pixelsToPattern(rgba, srcWidth, srcHeight, options) {
             const r = clamp255(rBuf[i]);
             const g = clamp255(gBuf[i]);
             const b = clamp255(bBuf[i]);
-            const idx = (0, palette_js_1.nearestColorIndex)(palette, r, g, b);
+            const idx = options.allowedIndices
+                ? (0, palette_js_1.nearestColorIndexInSet)(palette, r, g, b, options.allowedIndices)
+                : (0, palette_js_1.nearestColorIndex)(palette, r, g, b);
             grid[i] = idx;
             if (!options.dither)
                 continue;

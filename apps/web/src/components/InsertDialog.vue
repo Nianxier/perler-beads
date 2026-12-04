@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import { makeEllipseRegion, makeRectRegion, makeTextRegion, type Pattern } from '@perler/core';
+import { makeEllipseRegion, makeRectRegion, type Pattern } from '@perler/core';
+import { textToRegion } from '../core/textToPattern';
 import { editor, pendingStamp, showInsert, showToast } from '../core/session';
 
 const kind = ref<'text' | 'rect' | 'ellipse'>('text');
@@ -25,7 +26,7 @@ function apply(): void {
         window.alert('请输入文字');
         return;
       }
-      region = makeTextRegion(text.value, { color, paletteId, scale: textScale.value });
+      region = textToRegion(text.value, { color, paletteId, scale: textScale.value });
     } else if (kind.value === 'rect') {
       region = makeRectRegion(shapeW.value, shapeH.value, {
         color,
@@ -67,13 +68,13 @@ function apply(): void {
       </div>
 
       <template v-if="kind === 'text'">
-        <textarea v-model="text" class="ta" rows="2" placeholder="支持多行；A-Z 0-9 与常用符号"></textarea>
+        <textarea v-model="text" class="ta" rows="2" placeholder="支持中文与多行文字"></textarea>
         <div class="form">
-          <span class="lbl">放大</span>
+          <span class="lbl">字号</span>
           <select v-model.number="textScale" class="sel">
-            <option :value="1">1×（5×7 像素字）</option>
-            <option :value="2">2×</option>
-            <option :value="3">3×</option>
+            <option :value="1">小（每行约 8 格）</option>
+            <option :value="2">中（每行约 16 格）</option>
+            <option :value="3">大（每行约 24 格）</option>
           </select>
         </div>
       </template>

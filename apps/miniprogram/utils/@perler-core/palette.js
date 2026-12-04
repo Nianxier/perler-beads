@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.listPalettes = listPalettes;
 exports.getPalette = getPalette;
 exports.nearestColorIndex = nearestColorIndex;
+exports.nearestColorIndexInSet = nearestColorIndexInSet;
 exports.nearestColorWithDelta = nearestColorWithDelta;
 /** 色卡：加载、查询、最近色匹配（OKLab 色差）。 */
 const palettes_js_1 = require("./data/palettes.js");
@@ -43,6 +44,23 @@ function nearestColorIndex(palette, r, g, b) {
         if (d < bestD) {
             bestD = d;
             best = i;
+        }
+    }
+    return best;
+}
+/** 在指定候选色下标集合内找最近色（OKLab 色差最小）；candidates 需为色卡内合法下标 */
+function nearestColorIndexInSet(palette, r, g, b, candidates) {
+    if (candidates.length === 0)
+        throw new Error('候选色集不能为空');
+    const target = (0, color_js_1.rgbToOklab)(r, g, b);
+    const table = paletteOklab(palette);
+    let best = candidates[0];
+    let bestD = Infinity;
+    for (const idx of candidates) {
+        const d = (0, color_js_1.deltaEOK)(target, table[idx]);
+        if (d < bestD) {
+            bestD = d;
+            best = idx;
         }
     }
     return best;

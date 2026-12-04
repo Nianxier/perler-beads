@@ -8,6 +8,7 @@ exports.setCell = setCell;
 exports.floodFill = floodFill;
 exports.usageStats = usageStats;
 exports.colorSteps = colorSteps;
+exports.suggestMissingColors = suggestMissingColors;
 exports.serializePattern = serializePattern;
 exports.resizePattern = resizePattern;
 exports.extractRegion = extractRegion;
@@ -122,6 +123,33 @@ function colorSteps(p, palette) {
         cells: list,
     }));
 }
+/** 计算缺色建议：ownedIndices 为你拥有的色下标集合（同一色卡内），
+ *  图里用到的每种非拥有色，给出最近的手头替代色及色差。 */
+function suggestMissingColors(p, ownedIndices) {
+    if (ownedIndices.length === 0)
+        throw new Error('拥有的色号集合不能为空');
+    const pal = (0, palette_js_1.getPalette)(p.paletteId);
+    const owned = new Set(ownedIndices);
+    return usageStats(p, pal)
+        .filter((u) => !owned.has(u.index))
+        .map((u) => {
+        const [r, g, b] = (0, color_js_1.hexToRgb)(u.hex);
+        const sub = (0, palette_js_1.nearestColorIndexInSet)(pal, r, g, b, ownedIndices);
+        const subColor = pal.colors[sub];
+        const [sr, sg, sb] = (0, color_js_1.hexToRgb)(subColor.hex);
+        const delta = (0, color_js_1.deltaEOK)((0, color_js_1.rgbToOklab)(r, g, b), (0, color_js_1.rgbToOklab)(sr, sg, sb));
+        return {
+            index: u.index,
+            code: u.code,
+            hex: u.hex,
+            count: u.count,
+            substituteIndex: sub,
+            substituteCode: subColor.code,
+            substituteHex: subColor.hex,
+            delta,
+        };
+    });
+}
 function serializePattern(p) {
     return JSON.stringify(p);
 }
@@ -180,17 +208,50 @@ function stampRegion(p, region, x, y, mode = 'replace') {
     }
     return next;
 }
-/** 缩放图纸内容（最近邻重采样）到新尺寸：放大=色块复制铺开，缩小=抽样合并 */
+/** 缩放图纸内容到新尺寸：放大=最近邻复制铺开；缩小=面积平均降采样（避免丢细节） */
 function scalePattern(p, width, height) {
     if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1) {
         throw new Error('图纸尺寸必须是正整数');
     }
     const next = createPattern(width, height, p.paletteId, p.name);
+    if (width >= p.width && height >= p.height) {
+        // 放大：最近邻
+        for (let y = 0; y < height; y++) {
+            const sy = Math.min(p.height - 1, Math.floor(((y + 0.5) * p.height) / height));
+            for (let x = 0; x < width; x++) {
+                const sx = Math.min(p.width - 1, Math.floor(((x + 0.5) * p.width) / width));
+                next.grid[y * width + x] = p.grid[sy * p.width + sx];
+            }
+        }
+        return next;
+    }
+    // 缩小：把每个目标格覆盖的源格颜色做面积平均，再映射到色卡最近色
+    const pal = (0, palette_js_1.getPalette)(p.paletteId);
     for (let y = 0; y < height; y++) {
-        const sy = Math.min(p.height - 1, Math.floor(((y + 0.5) * p.height) / height));
+        const sy0 = Math.floor((y * p.height) / height);
+        const sy1 = Math.max(sy0 + 1, Math.ceil(((y + 1) * p.height) / height));
         for (let x = 0; x < width; x++) {
-            const sx = Math.min(p.width - 1, Math.floor(((x + 0.5) * p.width) / width));
-            next.grid[y * width + x] = p.grid[sy * p.width + sx];
+            const sx0 = Math.floor((x * p.width) / width);
+            const sx1 = Math.max(sx0 + 1, Math.ceil(((x + 1) * p.width) / width));
+            let r = 0;
+            let g = 0;
+            let b = 0;
+            let n = 0;
+            for (let sy = sy0; sy < sy1; sy++) {
+                for (let sx = sx0; sx < sx1; sx++) {
+                    const v = p.grid[sy * p.width + sx];
+                    if (v === types_js_1.EMPTY)
+                        continue;
+                    const [pr, pg, pb] = (0, color_js_1.hexToRgb)(pal.colors[v].hex);
+                    r += pr;
+                    g += pg;
+                    b += pb;
+                    n++;
+                }
+            }
+            if (n === 0)
+                continue;
+            next.grid[y * width + x] = (0, palette_js_1.nearestColorIndex)(pal, Math.round(r / n), Math.round(g / n), Math.round(b / n));
         }
     }
     return next;
@@ -221,7 +282,7 @@ function mergeSimilarColors(p, maxColors) {
             continue;
         }
         const [r, g, b] = (0, color_js_1.hexToRgb)(pal.colors[idx].hex);
-        remap.set(idx, nearestColorIndexInSet(pal, r, g, b, seeds));
+        remap.set(idx, (0, palette_js_1.nearestColorIndexInSet)(pal, r, g, b, seeds));
     }
     const next = createPattern(p.width, p.height, p.paletteId, p.name);
     for (let i = 0; i < p.grid.length; i++) {
@@ -229,21 +290,6 @@ function mergeSimilarColors(p, maxColors) {
         next.grid[i] = v === types_js_1.EMPTY ? types_js_1.EMPTY : (remap.get(v) ?? v);
     }
     return next;
-}
-/** 在指定候选下标集合内找最近色 */
-function nearestColorIndexInSet(pal, r, g, b, candidates) {
-    const target = (0, color_js_1.rgbToOklab)(r, g, b);
-    let best = candidates[0];
-    let bestD = Infinity;
-    for (const idx of candidates) {
-        const [pr, pg, pb] = (0, color_js_1.hexToRgb)(pal.colors[idx].hex);
-        const d = (0, color_js_1.deltaEOK)(target, (0, color_js_1.rgbToOklab)(pr, pg, pb));
-        if (d < bestD) {
-            bestD = d;
-            best = idx;
-        }
-    }
-    return best;
 }
 /** 按底板尺寸拆分图纸（左上为原点，行优先），用于多板拼接打印 */
 function splitByBoards(p, boardSize) {

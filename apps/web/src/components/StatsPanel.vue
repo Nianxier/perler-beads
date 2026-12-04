@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import { getPalette } from '@perler/core';
 import { totalBeads, usage } from '../core/session';
 import { exportCsv } from '../core/fileIO';
 import { editor } from '../core/session';
 
-const palette = getPalette('mard');
+const palette = computed(() => getPalette(editor.pattern.paletteId));
 </script>
 
 <template>

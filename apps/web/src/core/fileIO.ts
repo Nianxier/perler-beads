@@ -5,9 +5,12 @@ import {
   pixelsToPattern,
   serializePattern,
   splitByBoards,
+  suggestMissingColors,
   usageStats,
+  type MissingColorAdvice,
   type Palette,
   type Pattern,
+  type QuantizeOptions,
 } from '@perler/core';
 import { contrastText } from './renderPattern';
 
@@ -32,6 +35,8 @@ export interface ImportImageOptions {
   dither?: boolean;
   /** 精细度：用色上限（0/不填 = 不限） */
   maxColors?: number;
+  /** 仅用指定色下标集合出图（“我手头有的色号”）；不填=全色卡 */
+  allowedIndices?: number[];
   /** auto 模式长边格数上限（默认 200） */
   autoMax?: number;
 }
@@ -63,11 +68,10 @@ export function computeImportSize(
   return { width, height, capped: false };
 }
 
-/** 图片文件 → 图纸（浏览器内解码，不上传） */
-export async function imageFileToPattern(
+/** 图片文件 → RGBA 像素（浏览器内解码，不上传） */
+async function fileToRgba(
   file: File,
-  options: ImportImageOptions,
-): Promise<Pattern> {
+): Promise<{ data: Uint8ClampedArray; width: number; height: number }> {
   const bitmap = await createImageBitmap(file);
   try {
     const cv = document.createElement('canvas');
@@ -77,18 +81,56 @@ export async function imageFileToPattern(
     if (!ctx) throw new Error('无法创建画布');
     ctx.drawImage(bitmap, 0, 0);
     const { data } = ctx.getImageData(0, 0, cv.width, cv.height);
-    const size = computeImportSize(cv.width, cv.height, options);
-    return pixelsToPattern(data, cv.width, cv.height, {
-      width: size.width,
-      height: size.height,
-      fit: (options.sizeMode ?? 'custom') === 'auto' ? 'stretch' : (options.fit ?? 'contain'),
-      dither: options.dither ?? false,
-      maxColors: options.maxColors || undefined,
-      name: file.name.replace(/\.[^.]+$/, ''),
-    });
+    return { data, width: cv.width, height: cv.height };
   } finally {
     bitmap.close();
   }
+}
+
+/** 按尺寸模式构建量化选项 */
+function buildQuantizeOptions(
+  srcWidth: number,
+  srcHeight: number,
+  fileName: string,
+  options: ImportImageOptions,
+): QuantizeOptions {
+  const size = computeImportSize(srcWidth, srcHeight, options);
+  return {
+    width: size.width,
+    height: size.height,
+    fit: (options.sizeMode ?? 'custom') === 'auto' ? 'stretch' : (options.fit ?? 'contain'),
+    dither: options.dither ?? false,
+    maxColors: options.maxColors || undefined,
+    allowedIndices: options.allowedIndices,
+    name: fileName.replace(/\.[^.]+$/, ''),
+  };
+}
+
+/** 图片文件 → 图纸（浏览器内解码，不上传） */
+export async function imageFileToPattern(
+  file: File,
+  options: ImportImageOptions,
+): Promise<Pattern> {
+  const { data, width, height } = await fileToRgba(file);
+  return pixelsToPattern(data, width, height, buildQuantizeOptions(width, height, file.name, options));
+}
+
+/** 图片文件 → 图纸 + 缺色建议（“仅用我有的色号”场景）：
+ *  ownedIndices 非空时，先按全色卡量化出“理想配色”，再仅用 ownedIndices 量化出实际图纸，
+ *  并用 suggestMissingColors 对比出缺色清单。 */
+export async function imageFileToPatternWithAdvice(
+  file: File,
+  options: ImportImageOptions,
+  ownedIndices?: number[],
+): Promise<{ pattern: Pattern; missing: MissingColorAdvice[] }> {
+  const { data, width, height } = await fileToRgba(file);
+  const base = buildQuantizeOptions(width, height, file.name, options);
+  if (ownedIndices && ownedIndices.length > 0) {
+    const full = pixelsToPattern(data, width, height, { ...base, allowedIndices: undefined });
+    const restricted = pixelsToPattern(data, width, height, { ...base, allowedIndices: ownedIndices });
+    return { pattern: restricted, missing: suggestMissingColors(full, ownedIndices) };
+  }
+  return { pattern: pixelsToPattern(data, width, height, base), missing: [] };
 }
 
 export function exportJson(pattern: Pattern): void {

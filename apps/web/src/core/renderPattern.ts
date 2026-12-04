@@ -14,12 +14,15 @@ export interface RenderOptions {
   showCodes: boolean;
   selection?: { x: number; y: number; w: number; h: number } | null;
   selOffset?: { dx: number; dy: number } | null;
+  /** 跟拼模式：只高亮该色卡下标，其余色变灰（null=不跟拼） */
+  followIndex?: number | null;
 }
 
 const BG = '#EEF0F3';
 const EMPTY_FILL = '#FFFFFF';
 const GRID_COLOR = '#D9DEE5';
 const GRID_HEAVY = '#98A2B0';
+const FOLLOW_DIM = '#E5E7EB';
 
 /** 按亮度取黑/白文字 */
 export function contrastText(hex: string): string {
@@ -48,14 +51,19 @@ export function renderPattern(
   const y0 = Math.max(0, Math.floor(-oy / cell));
   const x1 = Math.min(pattern.width, Math.ceil((cssWidth - ox) / cell));
   const y1 = Math.min(pattern.height, Math.ceil((cssHeight - oy) / cell));
+  const hi = opts.followIndex;
 
   // 色块
   for (let y = y0; y < y1; y++) {
     const rowBase = y * pattern.width;
     for (let x = x0; x < x1; x++) {
       const v = pattern.grid[rowBase + x];
-      ctx.fillStyle =
-        v === EMPTY ? EMPTY_FILL : (palette.colors[v]?.hex ?? '#FF00FF');
+      let fill = EMPTY_FILL;
+      if (v !== EMPTY) {
+        const dimmed = hi != null && hi !== v;
+        fill = dimmed ? FOLLOW_DIM : (palette.colors[v]?.hex ?? '#FF00FF');
+      }
+      ctx.fillStyle = fill;
       ctx.fillRect(ox + x * cell, oy + y * cell, cell + 0.5, cell + 0.5);
     }
   }
@@ -92,6 +100,7 @@ export function renderPattern(
       for (let x = x0; x < x1; x++) {
         const v = pattern.grid[rowBase + x];
         if (v === EMPTY) continue;
+        if (hi != null && hi !== v) continue;
         const hex = palette.colors[v]?.hex ?? '#FF00FF';
         const code = palette.colors[v]?.code ?? '?';
         ctx.fillStyle = contrastText(hex);

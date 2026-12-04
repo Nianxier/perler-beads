@@ -1,6 +1,6 @@
 /** 图纸模型操作：创建/读写格子/填充/用量统计/跟拼分色/序列化。 */
 import { EMPTY, type ColorStep, type Palette, type Pattern, type UsageEntry } from './types.js';
-import { getPalette, nearestColorIndex } from './palette.js';
+import { getPalette, nearestColorIndex, nearestColorIndexInSet } from './palette.js';
 import { deltaEOK, hexToRgb, rgbToOklab } from './color.js';
 
 export function createPattern(
@@ -108,6 +108,49 @@ export function colorSteps(p: Pattern, palette?: Palette): ColorStep[] {
     }));
 }
 
+/** 缺色建议：图里用到、但你手头没有（ownedIndices 之外）的颜色，附最近的手头替代色与色差 */
+export interface MissingColorAdvice {
+  /** 缺色在色卡中的下标 */
+  index: number;
+  code: string;
+  hex: string;
+  /** 该色用量（颗） */
+  count: number;
+  /** 建议替代的手头色下标 */
+  substituteIndex: number;
+  substituteCode: string;
+  substituteHex: string;
+  /** 替代色差（OKLab ΔE，越小越接近） */
+  delta: number;
+}
+
+/** 计算缺色建议：ownedIndices 为你拥有的色下标集合（同一色卡内），
+ *  图里用到的每种非拥有色，给出最近的手头替代色及色差。 */
+export function suggestMissingColors(p: Pattern, ownedIndices: number[]): MissingColorAdvice[] {
+  if (ownedIndices.length === 0) throw new Error('拥有的色号集合不能为空');
+  const pal = getPalette(p.paletteId);
+  const owned = new Set(ownedIndices);
+  return usageStats(p, pal)
+    .filter((u) => !owned.has(u.index))
+    .map((u) => {
+      const [r, g, b] = hexToRgb(u.hex);
+      const sub = nearestColorIndexInSet(pal, r, g, b, ownedIndices);
+      const subColor = pal.colors[sub];
+      const [sr, sg, sb] = hexToRgb(subColor.hex);
+      const delta = deltaEOK(rgbToOklab(r, g, b), rgbToOklab(sr, sg, sb));
+      return {
+        index: u.index,
+        code: u.code,
+        hex: u.hex,
+        count: u.count,
+        substituteIndex: sub,
+        substituteCode: subColor.code,
+        substituteHex: subColor.hex,
+        delta,
+      };
+    });
+}
+
 export function serializePattern(p: Pattern): string {
   return JSON.stringify(p);
 }
@@ -184,17 +227,48 @@ export function stampRegion(
   return next;
 }
 
-/** 缩放图纸内容（最近邻重采样）到新尺寸：放大=色块复制铺开，缩小=抽样合并 */
+/** 缩放图纸内容到新尺寸：放大=最近邻复制铺开；缩小=面积平均降采样（避免丢细节） */
 export function scalePattern(p: Pattern, width: number, height: number): Pattern {
   if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1) {
     throw new Error('图纸尺寸必须是正整数');
   }
   const next = createPattern(width, height, p.paletteId, p.name);
+  if (width >= p.width && height >= p.height) {
+    // 放大：最近邻
+    for (let y = 0; y < height; y++) {
+      const sy = Math.min(p.height - 1, Math.floor(((y + 0.5) * p.height) / height));
+      for (let x = 0; x < width; x++) {
+        const sx = Math.min(p.width - 1, Math.floor(((x + 0.5) * p.width) / width));
+        next.grid[y * width + x] = p.grid[sy * p.width + sx];
+      }
+    }
+    return next;
+  }
+  // 缩小：把每个目标格覆盖的源格颜色做面积平均，再映射到色卡最近色
+  const pal = getPalette(p.paletteId);
   for (let y = 0; y < height; y++) {
-    const sy = Math.min(p.height - 1, Math.floor(((y + 0.5) * p.height) / height));
+    const sy0 = Math.floor((y * p.height) / height);
+    const sy1 = Math.max(sy0 + 1, Math.ceil(((y + 1) * p.height) / height));
     for (let x = 0; x < width; x++) {
-      const sx = Math.min(p.width - 1, Math.floor(((x + 0.5) * p.width) / width));
-      next.grid[y * width + x] = p.grid[sy * p.width + sx];
+      const sx0 = Math.floor((x * p.width) / width);
+      const sx1 = Math.max(sx0 + 1, Math.ceil(((x + 1) * p.width) / width));
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let n = 0;
+      for (let sy = sy0; sy < sy1; sy++) {
+        for (let sx = sx0; sx < sx1; sx++) {
+          const v = p.grid[sy * p.width + sx];
+          if (v === EMPTY) continue;
+          const [pr, pg, pb] = hexToRgb(pal.colors[v].hex);
+          r += pr;
+          g += pg;
+          b += pb;
+          n++;
+        }
+      }
+      if (n === 0) continue;
+      next.grid[y * width + x] = nearestColorIndex(pal, Math.round(r / n), Math.round(g / n), Math.round(b / n));
     }
   }
   return next;
@@ -233,28 +307,6 @@ export function mergeSimilarColors(p: Pattern, maxColors: number): Pattern {
     next.grid[i] = v === EMPTY ? EMPTY : (remap.get(v) ?? v);
   }
   return next;
-}
-
-/** 在指定候选下标集合内找最近色 */
-function nearestColorIndexInSet(
-  pal: Palette,
-  r: number,
-  g: number,
-  b: number,
-  candidates: number[],
-): number {
-  const target = rgbToOklab(r, g, b);
-  let best = candidates[0];
-  let bestD = Infinity;
-  for (const idx of candidates) {
-    const [pr, pg, pb] = hexToRgb(pal.colors[idx].hex);
-    const d = deltaEOK(target, rgbToOklab(pr, pg, pb));
-    if (d < bestD) {
-      bestD = d;
-      best = idx;
-    }
-  }
-  return best;
 }
 
 /** 分板结果：一块底板覆盖的格子区域（局部 grid 行优先） */
@@ -341,7 +393,8 @@ export function replaceColor(p: Pattern, fromIdx: number, toIdx: number): Patter
 }
 
 /** 换色卡（近似换色）：源色 HEX 在目标色卡里取最近色，返回转换后的新图纸 */
-export function convertPatternPalette(p: Pattern, targetPaletteId: string): Pattern {  const target = getPalette(targetPaletteId);
+export function convertPatternPalette(p: Pattern, targetPaletteId: string): Pattern {
+  const target = getPalette(targetPaletteId);
   const source = getPalette(p.paletteId);
   const map = source.colors.map((c) => {
     const [r, g, b] = hexToRgb(c.hex);

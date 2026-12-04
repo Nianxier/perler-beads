@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { getPalette } from '@perler/core';
+import { DEFAULT_PALETTE_ID, getPalette } from '@perler/core';
 import {
   bump,
   createDocument,
   editor,
   loadDocument,
+  ownedColorsCodes,
+  parseOwnedIndices,
+  setOwnedColorsCodes,
   show3d,
   showCodes,
   showGrid,
@@ -35,12 +38,13 @@ import {
   exportConstructionPng,
   exportJson,
   exportPdf,
-  imageFileToPattern,
+  imageFileToPatternWithAdvice,
   openJsonFile,
 } from '../core/fileIO';
 import { saveWork } from '../core/works';
+import { followActive, toggleFollow } from '../core/follow';
 
-const palette = getPalette('mard');
+const palette = computed(() => getPalette(editor.pattern.paletteId));
 
 const newWidth = ref(32);
 const newHeight = ref(32);
@@ -148,7 +152,7 @@ function doSaveWork(): void {
 
 async function doExportPdf(): Promise<void> {
   try {
-    await exportPdf(editor.pattern, palette);
+    await exportPdf(editor.pattern, palette.value);
     showToast('PDF 已导出（施工总图 + 每色一页）');
   } catch (err) {
     window.alert((err as Error).message || 'PDF 导出失败');
@@ -166,18 +170,29 @@ async function onImagePicked(e: Event): Promise<void> {
   const file = input.files?.[0];
   input.value = '';
   if (!file) return;
-  const pat = await imageFileToPattern(file, {
-    sizeMode: importSize.value,
-    width: importWidth.value,
-    fit: importFit.value,
-    dither: importDither.value,
-    maxColors: importMaxColors.value || undefined,
-  });
+  const owned = parseOwnedIndices(DEFAULT_PALETTE_ID, ownedColorsCodes.value);
+  const { pattern: pat, missing } = await imageFileToPatternWithAdvice(
+    file,
+    {
+      sizeMode: importSize.value,
+      width: importWidth.value,
+      fit: importFit.value,
+      dither: importDither.value,
+      maxColors: importMaxColors.value || undefined,
+    },
+    owned.length > 0 ? owned : undefined,
+  );
   loadDocument(pat);
   viewApi.value?.fit();
   if (importSize.value === 'auto' && (pat.width === 200 || pat.height === 200)) {
     showToast('图片较大，已按长边 200 格自适应（可用「调整大小」再改）');
+  } else if (missing.length > 0) {
+    showToast(`仅用你有的 ${owned.length} 色出图；另缺 ${missing.length} 色已就近替代`);
   }
+}
+
+function onOwnedInput(e: Event): void {
+  setOwnedColorsCodes((e.target as HTMLInputElement).value);
 }
 
 async function onJsonPicked(e: Event): Promise<void> {
@@ -215,6 +230,14 @@ async function onJsonPicked(e: Event): Promise<void> {
     </div>
 
     <div class="group">
+      <button
+        class="btn"
+        :class="{ active: followActive }"
+        title="按颜色分步骤跟拼：画布高亮当前色，其余变灰"
+        @click="toggleFollow"
+      >
+        跟拼
+      </button>
       <label class="chk"><input v-model="showGrid" type="checkbox" /> 网格</label>
       <label class="chk"><input v-model="showCodes" type="checkbox" /> 色号</label>
       <button class="btn" @click="viewApi?.fit()">适应</button>
@@ -273,6 +296,14 @@ async function onJsonPicked(e: Event): Promise<void> {
         <option :value="32">中·32色</option>
         <option :value="16">粗·16色</option>
       </select>
+      <input
+        class="owned-input"
+        type="text"
+        placeholder="我有的色号（留空=全色卡）"
+        title="填入你手头有的色号（逗号分隔），出图只用这些色并提示缺哪些"
+        :value="ownedColorsCodes"
+        @input="onOwnedInput"
+      />
       <button class="btn" @click="imageInput?.click()">导入图片…</button>
       <input ref="imageInput" type="file" accept="image/*" hidden @change="onImagePicked" />
     </div>
@@ -370,5 +401,15 @@ async function onJsonPicked(e: Event): Promise<void> {
 .lbl {
   color: var(--muted);
   font-size: 12px;
+}
+.owned-input {
+  height: 32px;
+  width: 168px;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-ctl);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 13px;
 }
 </style>

@@ -10,6 +10,7 @@ import {
   hexToRgb,
   listPalettes,
   nearestColorWithDelta,
+  nearestColorIndexInSet,
   parsePattern,
   pixelsToPattern,
   resizePattern,
@@ -28,6 +29,7 @@ import {
   decodeShareCode,
   rgbToOklab,
   serializePattern,
+  suggestMissingColors,
   setCell,
   usageStats,
 } from '../dist/index.js';
@@ -133,6 +135,16 @@ assert.equal(conv.grid.length, 4);
 assert.notEqual(conv.grid[0], EMPTY);
 assert.notEqual(conv.grid[3], EMPTY);
 assert.equal(conv.grid[1], EMPTY, '空格转换后仍应为空');
+// 换色卡后一致性（防止“画布/导出还用旧色卡”回归）：grid 下标都落在目标色卡内，用量统计用目标色卡色号
+const tpal = getPalette(conv.paletteId);
+for (const v of conv.grid) {
+  if (v !== EMPTY) assert.ok(v >= 0 && v < tpal.colors.length, '换色卡后下标应在目标色卡范围内');
+}
+const convUsage = usageStats(conv);
+assert.ok(
+  convUsage.every((u) => u.code === tpal.colors[u.index].code),
+  '换色卡后用量统计应使用目标色卡色号',
+);
 
 // 11. 镜像 / 旋转
 const t0 = createPattern(2, 3, 'mard');
@@ -201,6 +213,14 @@ assert.deepEqual(up.grid.slice(8, 12), [3, 3, 4, 4]);
 const down = scalePattern(up, 2, 2);
 assert.deepEqual(down.grid, [1, 2, 3, 4], '放大再缩回应还原');
 assert.throws(() => scalePattern(up, 0, 2), /正整数/);
+// 面积平均降采样：混合块取平均最近色（有效下标）；全空块保持空
+const mix = createPattern(2, 2, 'mard');
+setCell(mix, 0, 0, 1);
+setCell(mix, 1, 0, 2);
+setCell(mix, 0, 1, 3);
+const one = scalePattern(mix, 1, 1);
+assert.ok(one.grid[0] >= 0 && one.grid[0] < getPalette('mard').colors.length, '混合块平均后应映射到有效色');
+assert.equal(scalePattern(createPattern(2, 2, 'mard'), 1, 1).grid[0], EMPTY, '全空块缩小后应保持空');
 
 // 15. 合并类似色（精细度）
 const mc = createPattern(4, 2, 'mard');
@@ -298,6 +318,36 @@ assert.deepEqual(
   '小写应映射为大写 A',
 );
 assert.throws(() => makeRectRegion(0, 3, { color: 1 }), /正整数/);
+
+// 21. 仅用色号子集出图 + 缺色建议
+// 21a. nearestColorIndexInSet：候选集内取最近色，结果必须在候选集内
+const fullRed = redIdx;
+const onlyBlue = [mard.colors.length - 1]; // 单一候选
+assert.equal(nearestColorIndexInSet(mard, 255, 0, 0, onlyBlue), onlyBlue[0], '单一候选应原样返回');
+assert.throws(() => nearestColorIndexInSet(mard, 255, 0, 0, []), /不能为空/);
+// 21b. 量化 allowedIndices：左红右蓝，只允许红系 → 全部落在允许集合内
+const redCands = [fullRed];
+const restricted = pixelsToPattern(src, 4, 4, {
+  width: 2,
+  height: 2,
+  fit: 'stretch',
+  allowedIndices: redCands,
+});
+for (const v of restricted.grid) {
+  assert.ok(redCands.includes(v), 'allowedIndices 量化结果应只在允许集合内');
+}
+// 21c. suggestMissingColors：图里两色，只拥有其一 → 报另一色为缺色并给替代
+const two = createPattern(2, 1, 'mard-221');
+setCell(two, 0, 0, redIdx);
+setCell(two, 1, 0, blueIdx);
+const owned = [redIdx];
+const advice = suggestMissingColors(two, owned);
+assert.equal(advice.length, 1, '应只缺 1 色');
+assert.equal(advice[0].index, blueIdx, '缺的应是蓝');
+assert.equal(advice[0].count, 1);
+assert.ok(owned.includes(advice[0].substituteIndex), '替代色应在拥有的集合内');
+assert.equal(suggestMissingColors(two, [redIdx, blueIdx]).length, 0, '全拥有则无缺色');
+assert.throws(() => suggestMissingColors(two, []), /不能为空/);
 
 console.log('SMOKE PASS');
 console.log(`  色系数=${palettes.length} MARD=${mard.colors.length} 色`);

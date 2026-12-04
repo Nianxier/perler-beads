@@ -1,5 +1,5 @@
 /** 图片像素 → 拼豆图纸：面积平均降采样 + OKLab 最近色映射（可选 Floyd-Steinberg 抖动）。 */
-import { getPalette, nearestColorIndex } from './palette.js';
+import { getPalette, nearestColorIndex, nearestColorIndexInSet } from './palette.js';
 import { hexToRgb } from './color.js';
 import { mergeSimilarColors } from './pattern.js';
 import { EMPTY, type Pattern } from './types.js';
@@ -23,6 +23,8 @@ export interface QuantizeOptions {
   dither?: boolean;
   /** 精细度：用色上限（超出时合并类似色；不填=不限） */
   maxColors?: number;
+  /** 仅用指定色下标集合出图（“我手头有的色号”）；不填=全色卡。下标需在当前色卡内 */
+  allowedIndices?: number[];
 }
 
 /**
@@ -109,7 +111,9 @@ export function pixelsToPattern(
       const r = clamp255(rBuf[i]);
       const g = clamp255(gBuf[i]);
       const b = clamp255(bBuf[i]);
-      const idx = nearestColorIndex(palette, r, g, b);
+      const idx = options.allowedIndices
+        ? nearestColorIndexInSet(palette, r, g, b, options.allowedIndices)
+        : nearestColorIndex(palette, r, g, b);
       grid[i] = idx;
       if (!options.dither) continue;
       const [pr, pg, pb] = hexToRgb(palette.colors[idx].hex);

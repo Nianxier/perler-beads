@@ -26,6 +26,10 @@ let tabSeq = 0;
 /** 变更计数：画布与统计面板据此刷新 */
 export const version = ref(0);
 
+/** 文档代次：仅在当前文档内容身份变化时 +1（新建/切换/载入/换色卡），
+ *  编辑同一张图（含撤销重做）不变。跟拼进度据此重置。 */
+export const docEpoch = ref(0);
+
 export function bump(): void {
   version.value++;
 }
@@ -45,6 +49,7 @@ export function activateTab(id: string): void {
   if (!t) return;
   activeTabId.value = id;
   editor = t.state;
+  docEpoch.value++;
   bump();
   viewApi.value?.fit();
 }
@@ -58,6 +63,7 @@ export function closeTab(id: string): void {
     tabs.value[0].state = createEditor(32, 32, 'mard-221');
     tabs.value[0].state.pattern.name = `图纸${tabSeq}`;
     editor = tabs.value[0].state;
+    docEpoch.value++;
     bump();
     viewApi.value?.fit();
     return;
@@ -81,6 +87,7 @@ export const totalBeads = computed(() => usage.value.reduce((n, u) => n + u.coun
 /** 把新图纸载入当前文档（导入图片/打开 JSON 用） */
 export function loadDocument(p: Pattern): void {
   replacePattern(editor, p);
+  docEpoch.value++;
   bump();
 }
 
@@ -129,6 +136,35 @@ export function showToast(msg: string, ms = 3000): void {
   toastTimer = setTimeout(() => {
     toast.value = '';
   }, ms);
+}
+
+/** “我手头有的色号”（逗号分隔，如 A01,B02,C03）；导入图片时仅用这些色并给缺色建议 */
+const OWNED_KEY = 'perler.web.ownedColors';
+export const ownedColorsCodes = ref<string>(
+  typeof localStorage !== 'undefined' ? (localStorage.getItem(OWNED_KEY) ?? '') : '',
+);
+
+export function setOwnedColorsCodes(v: string): void {
+  ownedColorsCodes.value = v;
+  try {
+    localStorage.setItem(OWNED_KEY, v);
+  } catch {
+    /* 隐私模式等忽略 */
+  }
+}
+
+/** 把“A01, B02”解析成当前色卡的颜色下标；忽略非法/不存在的色号 */
+export function parseOwnedIndices(paletteId: string, codes: string): number[] {
+  const pal = getPalette(paletteId);
+  const byCode = new Map(pal.colors.map((c, i) => [c.code, i]));
+  const set = new Set<number>();
+  for (const raw of codes.split(/[,，\s]+/)) {
+    const code = raw.trim().toUpperCase();
+    if (!code) continue;
+    const idx = byCode.get(code);
+    if (idx != null) set.add(idx);
+  }
+  return [...set];
 }
 
 /** 画布视图控制句柄（EditorCanvas 挂载后注入，工具栏/标签栏调用） */

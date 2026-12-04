@@ -1,7 +1,18 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import { createDocument, loadDocument, showStartWizard, viewApi } from '../core/session';
-import { imageFileToPattern } from '../core/fileIO';
+import { DEFAULT_PALETTE_ID } from '@perler/core';
+import {
+  createDocument,
+  editor,
+  loadDocument,
+  ownedColorsCodes,
+  parseOwnedIndices,
+  setOwnedColorsCodes,
+  showStartWizard,
+  showToast,
+  viewApi,
+} from '../core/session';
+import { imageFileToPatternWithAdvice } from '../core/fileIO';
 import { textToPattern } from '../core/textToPattern';
 
 const mode = ref<'menu' | 'text' | 'blank'>('menu');
@@ -34,19 +45,31 @@ async function onImagePicked(e: Event): Promise<void> {
   input.value = '';
   if (!file) return;
   try {
-    const pat = await imageFileToPattern(file, {
-      sizeMode: imageSize.value,
-      width: imageWidth.value,
-      fit: imageFit.value,
-      dither: imageDither.value,
-      maxColors: imageMaxColors.value || undefined,
-    });
-    loadDocument(pat);
+    const owned = parseOwnedIndices(DEFAULT_PALETTE_ID, ownedColorsCodes.value);
+    const { pattern, missing } = await imageFileToPatternWithAdvice(
+      file,
+      {
+        sizeMode: imageSize.value,
+        width: imageWidth.value,
+        fit: imageFit.value,
+        dither: imageDither.value,
+        maxColors: imageMaxColors.value || undefined,
+      },
+      owned.length > 0 ? owned : undefined,
+    );
+    loadDocument(pattern);
     viewApi.value?.fit();
     close();
+    if (missing.length > 0) {
+      showToast(`仅用你有的 ${owned.length} 色出图；另缺 ${missing.length} 色已就近替代`);
+    }
   } catch (err) {
     window.alert((err as Error).message || '图片解析失败');
   }
+}
+
+function onOwnedInput(e: Event): void {
+  setOwnedColorsCodes((e.target as HTMLInputElement).value);
 }
 
 function generateText(): void {
@@ -115,6 +138,16 @@ function createBlank(): void {
             <option :value="32">中 32</option>
             <option :value="16">粗 16</option>
           </select>
+        </div>
+        <div class="owned">
+          <span class="lbl" title="留空=全色卡；填入你手头有的色号（逗号分隔），出图只用这些色并提示缺哪些">我有的色号</span>
+          <input
+            class="owned-input"
+            type="text"
+            placeholder="留空=全色卡；如 A01,B02,C03"
+            :value="ownedColorsCodes"
+            @input="onOwnedInput"
+          />
         </div>
       </template>
 
@@ -193,5 +226,23 @@ function createBlank(): void {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+.owned {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+.owned-input {
+  flex: 1;
+  min-width: 220px;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-ctl);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 13px;
 }
 </style>

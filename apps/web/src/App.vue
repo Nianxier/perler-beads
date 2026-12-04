@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted } from 'vue';
 import EditorCanvas from './components/EditorCanvas.vue';
+import FollowPanel from './components/FollowPanel.vue';
 import InsertDialog from './components/InsertDialog.vue';
 import PalettePanel from './components/PalettePanel.vue';
 import ReplaceColorDialog from './components/ReplaceColorDialog.vue';
@@ -28,6 +29,7 @@ import {
   type DocumentTab,
 } from './core/session';
 import { restoreSession, startAutoSave } from './core/autoSave';
+import { followActive } from './core/follow';
 
 // 启动：恢复上次会话，否则开一个空白文档（底部至少一个标签）
 if (!restoreSession() && tabs.value.length === 0) createDocument(32, 32);
@@ -61,7 +63,7 @@ onBeforeUnmount(() => {
     <main class="main">
       <aside class="side"><PalettePanel /></aside>
       <section class="center"><EditorCanvas /></section>
-      <aside class="side"><StatsPanel /></aside>
+      <aside class="side"><FollowPanel v-if="followActive" /><StatsPanel v-else /></aside>
     </main>
     <StartWizard v-if="showStartWizard" />
     <WorksPanel v-if="showWorks" />

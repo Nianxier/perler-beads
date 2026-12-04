@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { getPalette, type Palette } from '@perler/core';
+import { getPalette } from '@perler/core';
 import { editor, bump, showCodes, showGrid, version, viewApi } from '../core/session';
 import {
   redo,
@@ -15,6 +15,7 @@ import {
 } from '../core/editorState';
 import { pendingStamp, selection, selPreview, showToast } from '../core/session';
 import { renderPattern, type ViewTransform } from '../core/renderPattern';
+import { followHighlightIndex } from '../core/follow';
 
 const container = ref<HTMLDivElement | null>(null);
 const canvas = ref<HTMLCanvasElement | null>(null);
@@ -24,7 +25,6 @@ let dpr = 1;
 let cssW = 0;
 let cssH = 0;
 let raf = 0;
-const palette: Palette = getPalette('mard');
 
 const view: ViewTransform = { cell: 16, ox: 24, oy: 24 };
 
@@ -33,13 +33,14 @@ function draw(): void {
   renderPattern(
     ctx,
     editor.pattern,
-    palette,
+    getPalette(editor.pattern.paletteId),
     view,
     {
       showGrid: showGrid.value,
       showCodes: showCodes.value,
       selection: selection.value,
       selOffset: selPreview.value,
+      followIndex: followHighlightIndex.value,
     },
     cssW,
     cssH,
@@ -296,7 +297,7 @@ onBeforeUnmount(() => {
   viewApi.value = null;
 });
 
-watch([version, showGrid, showCodes], schedule);
+watch([version, showGrid, showCodes, followHighlightIndex], schedule);
 </script>
 
 <template>
