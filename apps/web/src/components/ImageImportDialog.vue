@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { DEFAULT_PALETTE_ID, getPalette, type Pattern } from '@perler/core';
 import {
   bgTolerance,
@@ -12,7 +12,7 @@ import {
   pendingImageFile,
   removeBg,
 } from '../core/imageImport';
-import { imageFileToPatternWithAdvice, type ImportImageOptions } from '../core/fileIO';
+import { fileToRgba, rgbaToPatternWithAdvice, type ImportImageOptions } from '../core/fileIO';
 import {
   loadDocument,
   ownedColorsCodes,
@@ -29,6 +29,18 @@ const result = ref<{ pattern: Pattern; missing: number[] } | null>(null);
 const busy = ref(false);
 const error = ref('');
 
+// 原图像素（解码一次缓存，换选项不再重复解码）
+const srcData = ref<Uint8ClampedArray | null>(null);
+const srcWidth = ref(0);
+const srcHeight = ref(0);
+
+// 去背景：点击取样背景色（null = 自动四角平均）；羽化
+const bgColor = ref<[number, number, number] | null>(null);
+const bgFeather = ref(0);
+const bgColorHex = computed(() =>
+  bgColor.value ? `rgb(${bgColor.value[0]},${bgColor.value[1]},${bgColor.value[2]})` : '',
+);
+
 watch(
   pendingImageFile,
   (f) => {
@@ -36,12 +48,36 @@ watch(
       URL.revokeObjectURL(objectUrl.value);
       objectUrl.value = null;
     }
+    srcData.value = null;
+    srcWidth.value = 0;
+    srcHeight.value = 0;
+    bgColor.value = null;
     result.value = null;
     error.value = '';
-    if (f) objectUrl.value = URL.createObjectURL(f);
+    if (f) {
+      objectUrl.value = URL.createObjectURL(f);
+      void decode(f);
+    }
   },
   { immediate: true },
 );
+
+async function decode(file: File): Promise<void> {
+  busy.value = true;
+  error.value = '';
+  try {
+    const { data, width, height } = await fileToRgba(file);
+    srcData.value = data;
+    srcWidth.value = width;
+    srcHeight.value = height;
+    schedule();
+  } catch (err) {
+    result.value = null;
+    error.value = (err as Error).message || '图片解析失败';
+  } finally {
+    busy.value = false;
+  }
+}
 
 function onOwnedInput(e: Event): void {
   setOwnedColorsCodes((e.target as HTMLInputElement).value);
@@ -56,7 +92,25 @@ function buildOptions(): ImportImageOptions {
     maxColors: importMaxColors.value || undefined,
     removeBackground: removeBg.value,
     backgroundTolerance: removeBg.value ? bgTolerance.value : undefined,
+    background: removeBg.value ? (bgColor.value ?? undefined) : undefined,
+    feather: removeBg.value ? bgFeather.value : undefined,
   };
+}
+
+function onImageClick(e: MouseEvent): void {
+  const img = e.currentTarget as HTMLImageElement;
+  const data = srcData.value;
+  if (!data || srcWidth.value < 1 || srcHeight.value < 1) return;
+  const rect = img.getBoundingClientRect();
+  const scale = Math.min(rect.width / srcWidth.value, rect.height / srcHeight.value);
+  const ox = (rect.width - srcWidth.value * scale) / 2;
+  const oy = (rect.height - srcHeight.value * scale) / 2;
+  let x = Math.floor((e.clientX - rect.left - ox) / scale);
+  let y = Math.floor((e.clientY - rect.top - oy) / scale);
+  x = Math.max(0, Math.min(srcWidth.value - 1, x));
+  y = Math.max(0, Math.min(srcHeight.value - 1, y));
+  const o = (y * srcWidth.value + x) * 4;
+  bgColor.value = [data[o], data[o + 1], data[o + 2]];
 }
 
 function drawPreview(pattern: Pattern): void {
@@ -90,14 +144,17 @@ function schedule(): void {
 }
 
 async function run(): Promise<void> {
-  const file = pendingImageFile.value;
-  if (!file) return;
+  const data = srcData.value;
+  if (!data) return;
   busy.value = true;
   error.value = '';
   try {
     const owned = parseOwnedIndices(DEFAULT_PALETTE_ID, ownedColorsCodes.value);
-    const res = await imageFileToPatternWithAdvice(
-      file,
+    const res = rgbaToPatternWithAdvice(
+      data,
+      srcWidth.value,
+      srcHeight.value,
+      pendingImageFile.value?.name ?? '图片',
       buildOptions(),
       owned.length > 0 ? owned : undefined,
     );
@@ -112,7 +169,7 @@ async function run(): Promise<void> {
 }
 
 watch(
-  [importSize, importWidth, importFit, importDither, importMaxColors, removeBg, bgTolerance, ownedColorsCodes, pendingImageFile],
+  [importSize, importWidth, importFit, importDither, importMaxColors, removeBg, bgTolerance, bgFeather, bgColor, ownedColorsCodes],
   schedule,
   { immediate: true },
 );
@@ -151,8 +208,19 @@ onBeforeUnmount(() => {
 
       <div class="previews">
         <div class="pane">
-          <div class="pane-title">原图</div>
-          <div class="pane-box"><img v-if="objectUrl" :src="objectUrl" alt="原图" /></div>
+          <div class="pane-title">
+            原图
+            <span v-if="removeBg" class="hint">点击取样背景色</span>
+          </div>
+          <div class="pane-box">
+            <img
+              v-if="objectUrl"
+              :src="objectUrl"
+              alt="原图"
+              :class="{ sampling: removeBg }"
+              @click="onImageClick"
+            />
+          </div>
         </div>
         <div class="pane">
           <div class="pane-title">
@@ -194,6 +262,19 @@ onBeforeUnmount(() => {
           <span class="lbl">容差</span>
           <input v-model.number="bgTolerance" class="range" type="range" min="0" max="120" step="1" />
           <span class="lbl">{{ bgTolerance }}</span>
+          <span class="lbl">羽化</span>
+          <input v-model.number="bgFeather" class="range" type="range" min="0" max="80" step="1" />
+          <span class="lbl">{{ bgFeather }}</span>
+          <button
+            type="button"
+            class="sample-btn"
+            :class="{ on: !!bgColor }"
+            title="在左侧原图上点击取样背景色；点这里回到自动（四角平均色）"
+            @click="bgColor = null"
+          >
+            <span class="swatch" :style="{ background: bgColorHex || 'transparent' }" />
+            {{ bgColor ? '已取样' : '自动背景' }}
+          </button>
         </template>
       </div>
 
@@ -246,6 +327,10 @@ onBeforeUnmount(() => {
   color: var(--muted);
   font-size: 11px;
 }
+.pane-title .hint {
+  color: var(--accent);
+  font-size: 11px;
+}
 .pane-box {
   height: 280px;
   border: 1px solid var(--line);
@@ -260,6 +345,9 @@ onBeforeUnmount(() => {
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
+}
+.pane-box img.sampling {
+  cursor: crosshair;
 }
 .pane-box .pv {
   width: 100%;
@@ -284,7 +372,30 @@ onBeforeUnmount(() => {
   font-size: 13px;
 }
 .range {
-  width: 140px;
+  width: 120px;
+}
+.sample-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-ctl);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+.sample-btn.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  border: 1px solid var(--line);
 }
 .missing {
   margin: 10px 0 0;

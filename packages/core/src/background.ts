@@ -1,16 +1,23 @@
 /** 去背景：从图像边缘做洪水填充，把与背景色相近的连通区域置透明（alpha=0）。
  *  纯函数，无 DOM 依赖；原地修改 rgba 的 alpha 通道。 */
 export interface RemoveBackgroundOptions {
-  /** 容差 0-255（RGB 欧氏距离阈值，默认 48）。像素与背景色的 RGB 欧氏距离 ≤ 该值视为背景。 */
+  /** 容差 0-255（RGB 欧氏距离阈值，默认 48）：距离 ≤ 容差完全透明。 */
   tolerance?: number;
+  /** 羽化 0-255（默认 0=硬边）：容差到「容差+羽化」之间线性过渡 alpha，边缘更柔和。 */
+  feather?: number;
   /** 背景色 [r,g,b]（0-255）；缺省=四角像素平均色。 */
   background?: [number, number, number];
 }
 
+function clamp255(n: number): number {
+  return Math.max(0, Math.min(255, n));
+}
+
 /**
- * 把 rgba（行优先 srcWidth*srcHeight*4）中与背景连通的区域置透明。
- * 算法：以四角平均色（或显式 background）为背景色，从所有边缘像素开始 4 连通洪水填充，
- * 凡与背景色 RGB 欧氏距离 ≤ tolerance 的像素都置 alpha=0。
+ * 把 rgba（行优先 srcWidth*srcHeight*4）中与背景连通的区域置透明（可选羽化）。
+ * 算法：以四角平均色（或显式 background）为背景色，从所有边缘像素开始 4 连通洪水填充。
+ * 传播判据 = RGB 欧氏距离 ≤ (tolerance + feather)；alpha = 距离 ≤ tolerance 时 0，
+ * 距离在 (tolerance, tolerance+feather] 时线性渐变到 255（羽化）。
  * 只有与边缘连通的背景才会被去掉；被主体包围的“同色内洞”（如白衣服）会保留。
  */
 export function removeBackground(
@@ -23,8 +30,9 @@ export function removeBackground(
   if (rgba.length !== srcWidth * srcHeight * 4) {
     throw new Error(`像素长度不匹配: ${rgba.length} != ${srcWidth * srcHeight * 4}`);
   }
-  const tolerance = Math.max(0, options.tolerance ?? 48);
-  const tol2 = tolerance * tolerance;
+  const tolerance = clamp255(options.tolerance ?? 48);
+  const feather = clamp255(options.feather ?? 0);
+  const reach = tolerance + feather;
 
   let br: number;
   let bg: number;
@@ -63,8 +71,14 @@ export function removeBackground(
     const dr = rgba[o] - br;
     const dg = rgba[o + 1] - bg;
     const db = rgba[o + 2] - bb;
-    if (dr * dr + dg * dg + db * db <= tol2) {
-      rgba[o + 3] = 0;
+    const d2 = dr * dr + dg * dg + db * db;
+    if (d2 <= reach * reach) {
+      const dist = Math.sqrt(d2);
+      if (dist <= tolerance) {
+        rgba[o + 3] = 0;
+      } else if (feather > 0) {
+        rgba[o + 3] = Math.min(255, Math.round(((dist - tolerance) / feather) * 255));
+      }
       stack.push(i);
     }
   };

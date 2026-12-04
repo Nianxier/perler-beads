@@ -410,6 +410,22 @@ const exLoose = ex.slice();
 removeBackground(exLoose, 2, 2, { background: [255, 255, 255], tolerance: 10 });
 assert.equal(exLoose[3], 0, '容差 10 时 (250,250,250) 应被去');
 
+// 23. 去背景羽化：容差到「容差+羽化」之间线性过渡 alpha
+const grad = new Uint8Array(5 * 4); // 1×5 渐变，从左白到右灰
+const px = (i, v) => {
+  grad[i * 4] = v;
+  grad[i * 4 + 1] = v;
+  grad[i * 4 + 2] = v;
+  grad[i * 4 + 3] = 255;
+};
+px(0, 255); px(1, 235); px(2, 215); px(3, 195); px(4, 175);
+removeBackground(grad, 5, 1, { background: [255, 255, 255], tolerance: 0, feather: 40 });
+assert.equal(grad[3], 0, '羽化时纯白背景应完全透明');
+// (235,235,235) 对 [255,255,255] 距离 = √(3·20²) ≈ 34.6，落在 (0,40] 羽化带 → 半透明
+assert.ok(grad[1 * 4 + 3] > 0 && grad[1 * 4 + 3] < 255, `羽化带应半透明，实际 alpha=${grad[1 * 4 + 3]}`);
+// (215,215,215) 距离 ≈ 69.3 > 40 → 超出羽化范围，保留
+assert.equal(grad[2 * 4 + 3], 255, '超出羽化范围应保留');
+
 console.log('SMOKE PASS');
 console.log(`  色系数=${palettes.length} MARD=${mard.colors.length} 色`);
 console.log(`  红最近色=${mard.colors[near.index].code}(${mard.colors[near.index].hex}) ΔE=${near.delta.toFixed(3)}`);

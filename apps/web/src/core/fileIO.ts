@@ -46,6 +46,8 @@ export interface ImportImageOptions {
   backgroundTolerance?: number;
   /** 去背景显式背景色 [r,g,b]；不填=四角平均色 */
   background?: [number, number, number];
+  /** 去背景羽化 0-255（默认 0=硬边）：容差到「容差+羽化」之间线性过渡 alpha */
+  feather?: number;
 }
 
 /** 纯函数：按尺寸模式计算目标格数（可单测） */
@@ -76,7 +78,7 @@ export function computeImportSize(
 }
 
 /** 图片文件 → RGBA 像素（浏览器内解码，不上传） */
-async function fileToRgba(
+export async function fileToRgba(
   file: File,
 ): Promise<{ data: Uint8ClampedArray; width: number; height: number }> {
   const bitmap = await createImageBitmap(file);
@@ -124,6 +126,7 @@ function applyBackgroundRemoval(
     removeBackground(data, width, height, {
       tolerance: options.backgroundTolerance,
       background: options.background,
+      feather: options.feather,
     });
   }
 }
@@ -138,6 +141,27 @@ export async function imageFileToPattern(
   return pixelsToPattern(data, width, height, buildQuantizeOptions(width, height, file.name, options));
 }
 
+/** rgba → 图纸 + 缺色建议（不重复解码，供预览弹窗复用）。
+ *  内部先拷贝一份像素再做去背景，避免污染调用方持有的原图像素（可多次换选项重算）。 */
+export function rgbaToPatternWithAdvice(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  fileName: string,
+  options: ImportImageOptions,
+  ownedIndices?: number[],
+): { pattern: Pattern; missing: MissingColorAdvice[] } {
+  const work = new Uint8ClampedArray(data);
+  applyBackgroundRemoval(work, width, height, options);
+  const base = buildQuantizeOptions(width, height, fileName, options);
+  if (ownedIndices && ownedIndices.length > 0) {
+    const full = pixelsToPattern(work, width, height, { ...base, allowedIndices: undefined });
+    const restricted = pixelsToPattern(work, width, height, { ...base, allowedIndices: ownedIndices });
+    return { pattern: restricted, missing: suggestMissingColors(full, ownedIndices) };
+  }
+  return { pattern: pixelsToPattern(work, width, height, base), missing: [] };
+}
+
 /** 图片文件 → 图纸 + 缺色建议（“仅用我有的色号”场景）：
  *  ownedIndices 非空时，先按全色卡量化出“理想配色”，再仅用 ownedIndices 量化出实际图纸，
  *  并用 suggestMissingColors 对比出缺色清单。 */
@@ -147,14 +171,7 @@ export async function imageFileToPatternWithAdvice(
   ownedIndices?: number[],
 ): Promise<{ pattern: Pattern; missing: MissingColorAdvice[] }> {
   const { data, width, height } = await fileToRgba(file);
-  applyBackgroundRemoval(data, width, height, options);
-  const base = buildQuantizeOptions(width, height, file.name, options);
-  if (ownedIndices && ownedIndices.length > 0) {
-    const full = pixelsToPattern(data, width, height, { ...base, allowedIndices: undefined });
-    const restricted = pixelsToPattern(data, width, height, { ...base, allowedIndices: ownedIndices });
-    return { pattern: restricted, missing: suggestMissingColors(full, ownedIndices) };
-  }
-  return { pattern: pixelsToPattern(data, width, height, base), missing: [] };
+  return rgbaToPatternWithAdvice(data, width, height, file.name, options, ownedIndices);
 }
 
 export function exportJson(pattern: Pattern): void {

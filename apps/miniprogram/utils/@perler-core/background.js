@@ -1,10 +1,14 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.removeBackground = removeBackground;
+function clamp255(n) {
+    return Math.max(0, Math.min(255, n));
+}
 /**
- * 把 rgba（行优先 srcWidth*srcHeight*4）中与背景连通的区域置透明。
- * 算法：以四角平均色（或显式 background）为背景色，从所有边缘像素开始 4 连通洪水填充，
- * 凡与背景色 RGB 欧氏距离 ≤ tolerance 的像素都置 alpha=0。
+ * 把 rgba（行优先 srcWidth*srcHeight*4）中与背景连通的区域置透明（可选羽化）。
+ * 算法：以四角平均色（或显式 background）为背景色，从所有边缘像素开始 4 连通洪水填充。
+ * 传播判据 = RGB 欧氏距离 ≤ (tolerance + feather)；alpha = 距离 ≤ tolerance 时 0，
+ * 距离在 (tolerance, tolerance+feather] 时线性渐变到 255（羽化）。
  * 只有与边缘连通的背景才会被去掉；被主体包围的“同色内洞”（如白衣服）会保留。
  */
 function removeBackground(rgba, srcWidth, srcHeight, options = {}) {
@@ -13,8 +17,9 @@ function removeBackground(rgba, srcWidth, srcHeight, options = {}) {
     if (rgba.length !== srcWidth * srcHeight * 4) {
         throw new Error(`像素长度不匹配: ${rgba.length} != ${srcWidth * srcHeight * 4}`);
     }
-    const tolerance = Math.max(0, options.tolerance ?? 48);
-    const tol2 = tolerance * tolerance;
+    const tolerance = clamp255(options.tolerance ?? 48);
+    const feather = clamp255(options.feather ?? 0);
+    const reach = tolerance + feather;
     let br;
     let bg;
     let bb;
@@ -53,8 +58,15 @@ function removeBackground(rgba, srcWidth, srcHeight, options = {}) {
         const dr = rgba[o] - br;
         const dg = rgba[o + 1] - bg;
         const db = rgba[o + 2] - bb;
-        if (dr * dr + dg * dg + db * db <= tol2) {
-            rgba[o + 3] = 0;
+        const d2 = dr * dr + dg * dg + db * db;
+        if (d2 <= reach * reach) {
+            const dist = Math.sqrt(d2);
+            if (dist <= tolerance) {
+                rgba[o + 3] = 0;
+            }
+            else if (feather > 0) {
+                rgba[o + 3] = Math.min(255, Math.round(((dist - tolerance) / feather) * 255));
+            }
             stack.push(i);
         }
     };
