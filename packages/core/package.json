@@ -1,6 +1,6 @@
 {
   "name": "@perler/core",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "拼豆图纸核心引擎：色卡、量化配色、图纸模型、用量统计（纯 TS，无 DOM 依赖）",
   "type": "module",
   "main": "./dist/index.js",

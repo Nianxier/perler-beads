@@ -1,7 +1,7 @@
 {
   "name": "@perler/web",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "拼豆图纸电脑端编辑器（Vite + Vue3 + Canvas）",
   "type": "module",
   "scripts": {
