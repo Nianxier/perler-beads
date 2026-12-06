@@ -4,6 +4,10 @@ import { DEFAULT_PALETTE_ID, getPalette, type Pattern } from '@perler/core';
 import {
   bgTolerance,
   closeImageImport,
+  filterBlock,
+  filterId,
+  filterLevels,
+  filterThreshold,
   importDither,
   importFit,
   importMaxColors,
@@ -94,6 +98,7 @@ function buildOptions(): ImportImageOptions {
     backgroundTolerance: removeBg.value ? bgTolerance.value : undefined,
     background: removeBg.value ? (bgColor.value ?? undefined) : undefined,
     feather: removeBg.value ? bgFeather.value : undefined,
+    filter: { id: filterId.value, block: filterBlock.value, levels: filterLevels.value, threshold: filterThreshold.value },
   };
 }
 
@@ -169,7 +174,7 @@ async function run(): Promise<void> {
 }
 
 watch(
-  [importSize, importWidth, importFit, importDither, importMaxColors, removeBg, bgTolerance, bgFeather, bgColor, ownedColorsCodes],
+  [importSize, importWidth, importFit, importDither, importMaxColors, removeBg, bgTolerance, bgFeather, bgColor, filterId, filterBlock, filterLevels, filterThreshold, ownedColorsCodes],
   schedule,
   { immediate: true },
 );
@@ -275,6 +280,33 @@ onBeforeUnmount(() => {
             <span class="swatch" :style="{ background: bgColorHex || 'transparent' }" />
             {{ bgColor ? '已取样' : '自动背景' }}
           </button>
+        </template>
+      </div>
+
+      <div class="opts">
+        <span class="lbl" title="量化前先做像素级风格化预处理">风格化</span>
+        <select v-model="filterId" class="sel">
+          <option value="none">原图</option>
+          <option value="mosaic">马赛克</option>
+          <option value="cartoon">卡通</option>
+          <option value="sketch">铅笔画</option>
+          <option value="grayscale">灰度</option>
+          <option value="sepia">复古</option>
+        </select>
+        <template v-if="filterId === 'mosaic'">
+          <span class="lbl">块</span>
+          <input v-model.number="filterBlock" class="range" type="range" min="2" max="32" step="1" />
+          <span class="lbl">{{ filterBlock }}</span>
+        </template>
+        <template v-else-if="filterId === 'cartoon'">
+          <span class="lbl">色阶</span>
+          <input v-model.number="filterLevels" class="range" type="range" min="2" max="16" step="1" />
+          <span class="lbl">{{ filterLevels }}</span>
+        </template>
+        <template v-else-if="filterId === 'sketch'">
+          <span class="lbl">阈值</span>
+          <input v-model.number="filterThreshold" class="range" type="range" min="10" max="300" step="5" />
+          <span class="lbl">{{ filterThreshold }}</span>
         </template>
       </div>
 

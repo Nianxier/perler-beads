@@ -1,6 +1,7 @@
 /** 图片导入共享状态：开始向导与工具栏共用。
  *  选图后打开「并排对比预览」弹窗，统一在此调整参数并确认。 */
 import { ref } from 'vue';
+import type { FilterId } from '@perler/core';
 
 export const showImageImport = ref(false);
 export const pendingImageFile = ref<File | null>(null);
@@ -13,6 +14,11 @@ export const importDither = ref(false);
 export const importMaxColors = ref(64);
 export const removeBg = ref(false);
 export const bgTolerance = ref(48);
+// 风格化滤镜
+export const filterId = ref<FilterId>('none');
+export const filterBlock = ref(8);
+export const filterLevels = ref(6);
+export const filterThreshold = ref(80);
 
 export function openImageImport(file: File): void {
   pendingImageFile.value = file;

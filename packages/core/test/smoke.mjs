@@ -14,6 +14,12 @@ import {
   parsePattern,
   pixelsToPattern,
   removeBackground,
+  applyFilter,
+  applyGrayscale,
+  applySepia,
+  applyPosterize,
+  applyMosaic,
+  applySketch,
   resizePattern,
   convertPatternPalette,
   transformPattern,
@@ -425,6 +431,77 @@ assert.equal(grad[3], 0, '羽化时纯白背景应完全透明');
 assert.ok(grad[1 * 4 + 3] > 0 && grad[1 * 4 + 3] < 255, `羽化带应半透明，实际 alpha=${grad[1 * 4 + 3]}`);
 // (215,215,215) 距离 ≈ 69.3 > 40 → 超出羽化范围，保留
 assert.equal(grad[2 * 4 + 3], 255, '超出羽化范围应保留');
+
+// 24. 风格化滤镜
+// 24a. 灰度：RGB 置为亮度、alpha 保留
+const gr = new Uint8Array([255, 0, 0, 200]);
+applyGrayscale(gr, 1, 1);
+assert.equal(gr[0], gr[1], '灰度后 R=G');
+assert.equal(gr[1], gr[2], '灰度后 G=B');
+assert.equal(gr[3], 200, '灰度不改变 alpha');
+
+// 24b. sepia：暖色调，r > b
+const sp = new Uint8Array([200, 200, 200, 255]);
+applySepia(sp, 1, 1);
+assert.ok(sp[0] > sp[2], `sepia 应偏暖 r> b，实际 r=${sp[0]} b=${sp[2]}`);
+
+// 24c. 卡通 posterize(2 阶)：RGB 只剩 0/255，alpha 保留
+const pz = new Uint8Array([100, 50, 200, 255, 180, 90, 10, 255]);
+applyPosterize(pz, 2, 1, 2);
+for (const v of [pz[0], pz[1], pz[2], pz[4], pz[5], pz[6]]) {
+  assert.ok(v === 0 || v === 255, `posterize(2) 只应有 0/255，实际 ${v}`);
+}
+assert.equal(pz[3], 255, 'posterize 不改变 alpha');
+
+// 24d. 马赛克 block=2：4×4 左红右蓝 → 2×2 块内统一
+const ms = new Uint8Array(4 * 4 * 4);
+for (let y = 0; y < 4; y++) {
+  for (let x = 0; x < 4; x++) {
+    const o = (y * 4 + x) * 4;
+    if (x < 2) {
+      ms[o] = 255;
+      ms[o + 1] = 0;
+      ms[o + 2] = 0;
+    } else {
+      ms[o] = 0;
+      ms[o + 1] = 0;
+      ms[o + 2] = 255;
+    }
+    ms[o + 3] = 255;
+  }
+}
+applyMosaic(ms, 4, 4, 2);
+assert.equal(ms[0], 255, '左上块应为红');
+assert.equal(ms[2], 0, '左上块蓝通道应为 0');
+const msBlue = (0 * 4 + 2) * 4;
+assert.equal(ms[msBlue], 0, '右上块应为蓝');
+assert.equal(ms[msBlue + 2], 255, '右上块蓝通道应为 255');
+
+// 24e. 铅笔画：5×5 白底 + 中心 3×3 黑块 → 黑块边缘出黑线，白/黑内部与边缘置透明
+const sk = new Uint8Array(5 * 5 * 4);
+for (let i = 0; i < 25; i++) {
+  sk[i * 4] = 255;
+  sk[i * 4 + 1] = 255;
+  sk[i * 4 + 2] = 255;
+  sk[i * 4 + 3] = 255;
+}
+for (let y = 1; y <= 3; y++) {
+  for (let x = 1; x <= 3; x++) {
+    const o = (y * 5 + x) * 4;
+    sk[o] = 0;
+    sk[o + 1] = 0;
+    sk[o + 2] = 0;
+  }
+}
+applySketch(sk, 5, 5, 80);
+assert.equal(sk[3], 0, '白底角落应置透明');
+assert.equal(sk[(2 * 5 + 2) * 4 + 3], 0, '黑块内部应置透明');
+assert.equal(sk[(1 * 5 + 1) * 4 + 3], 255, '黑块边角应出线');
+assert.equal(sk[(1 * 5 + 1) * 4], 0, '线应为黑色');
+assert.ok(
+  sk.reduce((n, v, i) => (i % 4 === 3 && v > 0 ? n + 1 : n), 0) < 25,
+  '线稿应是稀疏的线而非整块',
+);
 
 console.log('SMOKE PASS');
 console.log(`  色系数=${palettes.length} MARD=${mard.colors.length} 色`);

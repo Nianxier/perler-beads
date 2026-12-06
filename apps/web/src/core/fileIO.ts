@@ -1,5 +1,6 @@
 /** 文件 IO：图片导入、JSON/CSV/施工图 PNG 导出、本地草稿。 */
 import {
+  applyFilter,
   getPalette,
   parsePattern,
   pixelsToPattern,
@@ -8,6 +9,7 @@ import {
   splitByBoards,
   suggestMissingColors,
   usageStats,
+  type FilterOptions,
   type MissingColorAdvice,
   type Palette,
   type Pattern,
@@ -48,6 +50,8 @@ export interface ImportImageOptions {
   background?: [number, number, number];
   /** 去背景羽化 0-255（默认 0=硬边）：容差到「容差+羽化」之间线性过渡 alpha */
   feather?: number;
+  /** 风格化滤镜（量化前预处理）：马赛克/卡通/铅笔画/灰度/复古 */
+  filter?: FilterOptions;
 }
 
 /** 纯函数：按尺寸模式计算目标格数（可单测） */
@@ -131,6 +135,18 @@ function applyBackgroundRemoval(
   }
 }
 
+/** 若开启风格化滤镜，原地预处理像素（量化前） */
+function applyImageFilters(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  options: ImportImageOptions,
+): void {
+  if (options.filter && options.filter.id && options.filter.id !== 'none') {
+    applyFilter(data, width, height, options.filter);
+  }
+}
+
 /** 图片文件 → 图纸（浏览器内解码，不上传） */
 export async function imageFileToPattern(
   file: File,
@@ -138,6 +154,7 @@ export async function imageFileToPattern(
 ): Promise<Pattern> {
   const { data, width, height } = await fileToRgba(file);
   applyBackgroundRemoval(data, width, height, options);
+  applyImageFilters(data, width, height, options);
   return pixelsToPattern(data, width, height, buildQuantizeOptions(width, height, file.name, options));
 }
 
@@ -153,6 +170,7 @@ export function rgbaToPatternWithAdvice(
 ): { pattern: Pattern; missing: MissingColorAdvice[] } {
   const work = new Uint8ClampedArray(data);
   applyBackgroundRemoval(work, width, height, options);
+  applyImageFilters(work, width, height, options);
   const base = buildQuantizeOptions(width, height, fileName, options);
   if (ownedIndices && ownedIndices.length > 0) {
     const full = pixelsToPattern(work, width, height, { ...base, allowedIndices: undefined });
